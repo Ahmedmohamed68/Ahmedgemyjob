@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>المنصة</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Cairo', sans-serif; }
+        .gradient-bg { background: linear-gradient(to right, #1e3a8a, #3b82f6); }
+        .modal-backdrop { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 100; backdrop-filter: blur(4px); }
+        .modal-content { background-color: #1f2937; padding: 2rem; border-radius: 1rem; max-width: 500px; width: 90%; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1), 0 4px 6px -2px rgba(0,0,0,0.05); }
+        .loader { border: 4px solid #4a5568; border-radius: 50%; border-top: 4px solid #3b82f6; width: 40px; height: 40px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .strength-indicator li.valid { color: #4ade80; }
+        .strength-indicator li.invalid { color: #f87171; }
+        .package-card { border: 1px solid #374151; transition: all 0.3s ease; }
+        .package-card:hover { border-color: #3b82f6; transform: translateY(-5px); }
+        .status-pending { background-color: #a16207; color: #fef08a; }
+        .status-confirmed { background-color: #166534; color: #bbf7d0; }
+        .status-rejected { background-color: #991b1b; color: #fecaca; }
+    </style>
+</head>
+<body class="bg-gray-900 text-white">
+
+    <div id="messageModal" class="modal-backdrop hidden"><div class="modal-content text-center"><p id="modalMessageText" class="text-lg mb-6"></p><button id="closeModalButton" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded-lg">حسناً</button></div></div>
+    <div id="loginPage" class="min-h-screen flex items-center justify-center p-4"></div>
+    <div id="appContainer" class="hidden">
+        <header class="bg-gray-800 shadow-md sticky top-0 z-50">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="flex justify-between items-center h-16">
+                    <div class="flex-shrink-0"><h1 class="text-xl font-bold text-blue-300">المنصة</h1></div>
+                    <div id="navControls" class="flex items-center gap-2 sm:gap-4">
+                        <span id="welcomeMessage" class="hidden sm:inline text-gray-400 text-sm"></span>
+                        <button data-action="navigate-profile" title="الملف الشخصي" class="text-gray-300 hover:bg-gray-700 p-2 rounded-full">
+                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
+                        </button>
+                        <button id="adminPanelButton" class="hidden bg-yellow-600 hover:bg-yellow-700 text-white font-bold py-2 px-3 text-sm rounded-lg">المدير</button>
+                        <button id="logoutButton" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-3 text-sm rounded-lg">خروج</button>
+                    </div>
+                </div>
+            </div>
+        </header>
+        <main id="pageContentWrapper" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><div id="pageContent"></div></main>
+    </div>
+<script type="module">
+        // --- CONFIGURATION ---
+        const SUPABASE_URL = 'https://rfrlzjfsmaztcnafvxwu.supabase.co'; 
+        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJmcmx6amZzbWF6dGNuYWZ2eHd1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTg2NjY0MTEsImV4cCI6MjA3NDI0MjQxMX0.4ryN8SVDmlhuhl40PQeTMUGMUekFy-5K1Gi7YPVljic';
+        const ADMIN_USER_ID = '7b63de05-6854-4879-a61a-e067b181f75f'; 
+
+        // --- DOM ELEMENTS & STATE ---
+        const [loginPage, appContainer, pageContent, modal, modalText, closeModalButton, welcomeMessage, adminPanelButton, logoutButton, navControls] = 
+            ['loginPage', 'appContainer', 'pageContent', 'messageModal', 'modalMessageText', 'closeModalButton', 'welcomeMessage', 'adminPanelButton', 'logoutButton', 'navControls'].map(id => document.getElementById(id));
+        let currentUser = null, packagesData = [], selectedPackage = null, currentPage = 'dashboard';
+
+        // --- INITIALIZATION ---
+        if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+            loginPage.innerHTML = <div class="w-full max-w-md bg-gray-800 rounded-2xl p-8 text-center"><h2 class="text-2xl font-bold text-red-400 mb-4">خطأ في الإعداد!</h2></div>;
+        } else {
+            const { createClient } = supabase; const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+            const showModal = (message) => { modalText.textContent = message; modal.classList.remove('hidden'); };
+            const navigateTo = (page) => { currentPage = page; renderPageContent(); };
+
+            async function renderPageContent() {
+                if (!currentUser) { renderLoginPage(); appContainer.classList.add('hidden'); loginPage.classList.remove('hidden'); return; }
+                if (!currentUser.package_name && currentUser.id !== ADMIN_USER_ID && currentPage !== 'packages' && currentPage !== 'payment' && currentPage !== 'profile') { currentPage = 'packages'; }
+                
+                appContainer.classList.remove('hidden'); loginPage.classList.add('hidden');
+                welcomeMessage.textContent = أهلاً بك، ${currentUser.name};
+                adminPanelButton.classList.toggle('hidden', !ADMIN_USER_ID || currentUser.id !== ADMIN_USER_ID);
+                navControls.style.display = currentUser.package_name || currentUser.id === ADMIN_USER_ID ? 'flex' : 'none';
+
+                pageContent.innerHTML = <div class="text-center p-10"><div class="loader mx-auto"></div></div>;
+                
+                let content = '';
+                if (currentPage === 'dashboard') content = await renderDashboard();
+                else if (currentPage === 'packages') content = await renderPackages();
+                else if (currentPage === 'admin') content = await renderAdminPanel();
+                else if (currentPage === 'profile') content = renderProfilePage();
+                else if (currentPage === 'payment' && selectedPackage) content = renderPaymentPage(selectedPackage);
+                else { currentPage = 'dashboard'; content = await renderDashboard(); }
+                pageContent.innerHTML = content;
+                attachMainEventListeners();
+            }
+
+            // --- TEMPLATES ---
+            function renderLoginPage() {
+                loginPage.innerHTML = `<div class="w-full max-w-md bg-gray-800 rounded-2xl shadow-lg p-8">
+                    <h2 class="text-3xl font-bold text-center text-blue-400 mb-8" id="authTitle">تسجيل الدخول</h2>
+                    <form id="loginForm">
+                        <div class="mb-4"><label for="email" class="block mb-2">البريد الإلكتروني</label><input type="email" id="email" class="bg-gray-700 w-full p-2.5 rounded-lg mt-1" required></div>
+                        <div class="mb-6"><label for="password" class="block mb-2">كلمة المرور</label><input type="password" id="password" class="bg-gray-700 w-full p-2.5 rounded-lg mt-1" required></div>
+<button type="submit" class="w-full text-white gradient-bg font-medium rounded-lg p-3">دخول</button>
+                        <p class="text-sm text-center mt-4">ليس لديك حساب؟ <a href="#" id="showRegister" class="text-blue-400 hover:underline">إنشاء حساب</a></p>
+                    </form>
+                    <form id="registerForm" class="hidden">
+                        <div class="mb-4"><label for="registerName" class="block mb-2">الاسم</label><input type="text" id="registerName" class="bg-gray-700 w-full p-2.5 rounded-lg mt-1" required></div>
+                        <div class="mb-4"><label for="registerEmail" class="block mb-2">البريد الإلكتروني</label><input type="email" id="registerEmail" class="bg-gray-700 w-full p-2.5 rounded-lg mt-1" required></div>
+                        <div class="mb-4"><label for="registerPassword" class="block mb-2">كلمة المرور</label><input type="password" id="registerPassword" class="bg-gray-700 w-full p-2.5 rounded-lg mt-1" required></div>
+                        <div id="password-strength-indicator" class="text-xs space-y-1 my-4 strength-indicator"><ul class="list-disc list-inside">
+                           <li id="length" class="invalid">8 أحرف على الأقل</li><li id="lowercase" class="invalid">حرف صغير (a-z)</li>
+                           <li id="uppercase" class="invalid">حرف كبير (A-Z)</li><li id="number" class="invalid">رقم (0-9)</li>
+                        </ul></div>
+                        <div class="mb-6"><label for="referralCodeInput" class="block mb-2">كود الدعوة</label><input type="text" id="referralCodeInput" class="bg-gray-700 w-full p-2.5 rounded-lg mt-1" placeholder="إجباري (إلا لأول مستخدم)"></div>
+                        <button type="submit" id="registerButton" class="w-full text-white gradient-bg font-medium rounded-lg p-3">إنشاء حساب</button>
+                        <p class="text-sm text-center mt-4">لديك حساب؟ <a href="#" id="showLogin" class="text-blue-400 hover:underline">تسجيل الدخول</a></p>
+                    </form>
+                </div>;
+                attachAuthEventListeners(); 
+            }
+            async function renderDashboard() {
+                const { data: userData, error: userError } = await db.from('users').select('*').eq('id', currentUser.id).single();
+                if (userError) return <p>خطأ في تحديث البيانات.</p>;
+                currentUser = { ...userData, email: currentUser.email };
+                const { data: allUsersData } = await db.from('users').select('referred_by, referral_code');
+                const totalReferrals = countReferrals(getReferralNetwork(currentUser.referral_code, allUsersData || []));
+                const { data: orders } = await db.from('orders').select('*').eq('user_id', currentUser.id).order('created_at', { ascending: false });
+                const orderHistoryHtml = !orders || orders.length === 0 ? <p class="text-gray-400">لا يوجد طلبات سابقة.</p> : <ul class="space-y-2">${orders.map(order => 
+                    <li class="flex justify-between items-center bg-gray-700/50 p-3 rounded-lg">
+                        <div><span class="font-bold">${order.package_name}</span><span class="text-sm text-gray-400"> - ${new Date(order.created_at).toLocaleDateString()}</span></div>
+                        <span class="text-sm font-bold px-2 py-1 rounded-full status-${order.status || 'default'}">${order.status === 'pending' ? 'قيد المراجعة' : order.status === 'confirmed' ? 'مكتمل' : 'مرفوض'}</span>
+                    </li>).join('')}</ul>;
+                return <h1 class="text-3xl font-bold text-blue-300 mb-8">لوحة التحكم</h1><div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                        <div class="lg:col-span-1 space-y-8">
+                            <div class="bg-gray-800 rounded-2xl p-6 text-center shadow-lg">
+<h3 class="text-lg font-semibold text-gray-400 mb-2">باقتك الحالية</h3>
+                                <p class="text-3xl font-bold text-yellow-400 mb-4">${currentUser.package_name || 'لا يوجد'}</p>
+                                <button data-action="navigate-packages" class="w-full text-white gradient-bg font-medium rounded-lg px-5 py-3">شراء أو ترقية الباقة</button>
+                            </div>
+                            <div class="bg-gray-800 rounded-2xl p-6 text-center shadow-lg">
+                                 <h3 class="text-lg text-gray-400 mb-3">كود الدعوة الخاص بك</h3>
+                                 <div class="bg-gray-700 rounded-lg p-3 mb-4"><span class="text-2xl font-bold tracking-widest text-blue-300">${currentUser.referral_code}</span></div>
+                            </div>
+                        </div>
+                        <div class="lg:col-span-2 space-y-8">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-8">
+                                <div class="bg-gray-800 rounded-2xl p-6 text-center shadow-lg"><h4 class="text-lg text-blue-300">إجمالي الدعوات</h4><p class="text-4xl font-bold mt-2">${totalReferrals}</p></div>
+                                <div class="bg-gray-800 rounded-2xl p-6 text-center shadow-lg"><h4 class="text-lg text-blue-300">الرصيد الحالي</h4><p class="text-4xl font-bold mt-2 text-green-400">${(currentUser.balance || 0).toFixed(2)} EGP</p></div>
+                            </div>
+                            <div class="bg-gray-800 rounded-2xl p-6 shadow-lg">
+                                 <h3 class="text-xl font-bold mb-4 text-blue-300">سجل طلباتك</h3>
+                                 <div class="space-y-4 max-h-96 overflow-y-auto pr-2">${orderHistoryHtml}</div>
+                            </div>
+                        </div>
+                    </div>;
+            }
+            async function renderPackages() { 
+                let headerHtml = <header class="flex justify-between items-center mb-8"><h1 class="text-3xl font-bold text-blue-300">اختر الباقة المناسبة لك</h1>
+                    ${currentUser.package_name ? <button data-action="navigate-dashboard" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg">العودة</button> : ''}</header>;
+                if (!currentUser.package_name) {
+                    headerHtml = <div class="text-center mb-8 p-6 bg-blue-900/50 rounded-lg border border-blue-700">
+                        <h1 class="text-3xl font-bold text-white">أهلاً بك, ${currentUser.name}!</h1>
+                        <p class="mt-2 text-blue-200">لتفعيل حسابك بالكامل، يرجى اختيار وشراء باقة للبدء.</p></div>;
+                }
+                if (packagesData.length === 0) { const { data } = await db.from('packages').select('*').order('price'); packagesData = data || []; }
+                return headerHtml + <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-8">${packagesData.map(pkg => `<div class="package-card bg-gray-800 rounded-2xl p-6 text-center flex flex-col shadow-lg">
+                        <h3 class="text-2xl font-bold text-blue-400">${pkg.name}</h3>
+                        <p class="text-4xl font-bold my-4">${pkg.price} <span class="text-lg">EGP</span></p>
+                        <ul class="text-gray-300 space-y-2 mb-6 text-right flex-grow">
+                            <li><span class="text-green-400">✔</span> خصم بقيمة ${pkg.discount_vouchers * 300} جنيه</li>
+                            <li><span class="text-green-400">✔</span> عمولة 1% تبدأ من المستوى ${pkg.commission_start_level}</li>
+                        </ul>
+                        <button data-action="select-package" data-package-name="${pkg.name}" class="mt-auto w-full text-white gradient-bg font-medium rounded-lg text-sm px-5 py-3">اختر الباقة</button>
+</div>).join('')}</div>; 
+            }
+            function renderPaymentPage(pkg) {
+                return <div class="w-full max-w-lg mx-auto bg-gray-800 rounded-2xl shadow-lg p-8">
+                    <button data-action="navigate-packages" class="text-gray-400 hover:text-white mb-4">&larr; العودة للباقات</button>
+                    <h2 class="text-3xl font-bold text-center text-blue-400 mb-2">إتمام عملية الشراء</h2>
+                    <p class="text-center text-gray-300 mb-6">أنت على وشك شراء باقة <strong>${pkg.name}</strong></p>
+                    <div class="bg-gray-700 p-4 rounded-lg mb-6 text-center">
+                        <h3 class="font-bold text-lg mb-2">تعليمات الدفع:</h3>
+                        <p>1. قم بتحويل مبلغ <strong class="text-yellow-400 text-xl">${pkg.price} جنيه</strong> إلى أحد الأرقام التالية:</p>
+                        <div class="my-4 space-y-2">
+                            <p>فودافون كاش: <code class="text-lg bg-gray-900 p-2 rounded">01096089163</code></p>
+                            <p>اتصالات كاش: <code class="text-lg bg-gray-900 p-2 rounded">01143159163</code></p>
+                        </div>
+                        <p class="mt-2 text-sm text-gray-300">2. بعد التحويل، املأ البيانات بالأسفل وأرفق صورة من إيصال التحويل.</p>
+                    </div>
+                    <form id="paymentForm" data-package-name="${pkg.name}" data-package-price="${pkg.price}">
+                        <div class="mb-4"><label for="paymentPhone" class="block mb-2 text-sm">الرقم الذي تم الدفع منه</label><input type="tel" id="paymentPhone" class="bg-gray-700 w-full p-2.5 rounded-lg" required></div>
+                        <div class="mb-6"><label for="paymentScreenshot" class="block mb-2 text-sm">إرفاق صورة التحويل</label><input type="file" id="paymentScreenshot" class="w-full text-sm text-gray-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" accept="image/*" required></div>
+                        <button type="submit" id="submitOrderButton" class="w-full text-white gradient-bg font-medium rounded-lg text-sm p-3">تأكيد وإرسال للمراجعة</button>
+                    </form>
+                </div>;
+            }
+            async function renderAdminPanel() { 
+                if (!ADMIN_USER_ID) return <div class="text-center p-6 bg-red-900/50 rounded-lg"><h3 class="text-xl text-red-300 font-bold">خطأ إداري</h3><p class="text-red-400 mt-2">لم يتم تحديد حساب المدير. يرجى إضافة Admin User ID في الكود لتفعيل هذه اللوحة.</p></div>;
+                if (currentUser.id !== ADMIN_USER_ID) return <p class="text-red-500 text-center">غير مصرح لك بالدخول لهذه الصفحة.</p>; 
+                const { data: orders, error } = await db.from('orders').select(*, users (email)).eq('status', 'pending').order('created_at', { ascending: true }); 
+                if (error) return <p>خطأ في تحميل الطلبات: ${error.message}</p>; 
+                if (orders.length === 0) return <header class="flex justify-between items-center mb-8"><h1 class="text-3xl font-bold text-green-400">لوحة تحكم المدير</h1><button data-action="navigate-dashboard" class="bg-gray-600 hover:bg-gray-700 py-2 px-4 rounded-lg">العودة</button></header><p>لا توجد طلبات معلقة حالياً.</p>; 
+                return `<header class="flex justify-between items-center mb-8"><h1 class="text-3xl font-bold text-yellow-400">طلبات قيد المراجعة</h1><button data-action="navigate-dashboard" class="bg-gray-600 hover:bg-gray-700 py-2 px-4 rounded-lg">العودة</button></header> 
+                    <div class="overflow-x-auto bg-gray-800 rounded-lg"><table class="min-w-full text-sm text-left"> 
+                        <thead class="bg-gray-700"><tr><th class="p-4">تاريخ الطلب</th><th class="p-4">البريد الإلكتروني</th><th class="p-4">الباقة</th><th class="p-4">المبلغ</th><th class="p-4">إثبات الدفع</th><th class="p-4">الإجراءات</th></tr></thead>
+<tbody>${orders.map(order => <tr class="border-b border-gray-700"> 
+                                <td class="p-4">${new Date(order.created_at).toLocaleString()}</td> 
+                                <td class="p-4">${order.users?.email || 'غير متوفر'}</td> 
+                                <td class="p-4">${order.package_name}</td> 
+                                <td class="p-4">${order.amount} EGP</td> 
+                                <td class="p-4"><a href="${order.screenshot_url}" target="_blank" class="text-blue-400 hover:underline">عرض الصورة</a></td> 
+                                <td class="p-4 flex gap-2"> 
+                                    <button data-action="confirm-order" data-order-id="${order.id}" class="bg-green-600 hover:bg-green-700 px-3 py-1 rounded">تأكيد</button> 
+                                    <button data-action="reject-order" data-order-id="${order.id}" class="bg-red-600 hover:bg-red-700 px-3 py-1 rounded">رفض</button> 
+                                </td> 
+                            </tr>).join('')}</tbody> 
+                    </table></div>; 
+            }
+            function renderProfilePage() {
+                return <h1 class="text-3xl font-bold text-blue-300 mb-8">الملف الشخصي</h1>
+                <div class="max-w-2xl mx-auto space-y-8">
+                    <div class="bg-gray-800 rounded-2xl p-8 shadow-lg">
+                        <h2 class="text-xl font-bold mb-6 text-gray-300">معلومات الحساب</h2>
+                        <div class="space-y-4">
+                            <div><label class="text-sm text-gray-400">الاسم</label><p class="text-lg p-3 bg-gray-700 rounded-lg mt-1">${currentUser.name}</p></div>
+                            <div><label class="text-sm text-gray-400">البريد الإلكتروني</label><p class="text-lg p-3 bg-gray-700 rounded-lg mt-1">${currentUser.email}</p></div>
+                        </div>
+                    </div>
+                    <div class="bg-gray-800 rounded-2xl p-8 shadow-lg">
+                        <h2 class="text-xl font-bold mb-6 text-gray-300">تغيير كلمة المرور</h2>
+                        <form id="changePasswordForm">
+                            <div class="mb-4">
+                                <label for="newPassword" class="block mb-2 text-sm">كلمة المرور الجديدة</label>
+                                <input type="password" id="newPassword" class="bg-gray-700 w-full p-3 rounded-lg" required minlength="6"><p class="text-xs text-gray-500 mt-1">يجب أن تكون 6 أحرف على الأقل.</p>
+                            </div>
+                            <button type="submit" class="w-full text-white gradient-bg font-medium rounded-lg p-3 mt-2">تحديث كلمة المرور</button>
+                        </form>
+                    </div>
+                </div>`;
+            }
+
+            // --- EVENT LISTENERS & HANDLERS ---
+            function attachAuthEventListeners() {
+                const loginForm = document.getElementById('loginForm'), registerForm = document.getElementById('registerForm'),
+                      showRegister = document.getElementById('showRegister'), showLogin = document.getElementById('showLogin');
+                loginForm?.addEventListener('submit', handleLogin);
+                registerForm?.addEventListener('submit', handleRegister);
+                showRegister?.addEventListener('click', (e) => { e.preventDefault(); toggleAuthForms('register'); });
+                showLogin?.addEventListener('click', (e) => { e.preventDefault(); toggleAuthForms('login'); });
+                registerForm?.querySelector('#registerPassword')?.addEventListener('input', validatePasswordStrength);
+            }
+            function attachMainEventListeners() {
+                document.getElementById('changePasswordForm')?.addEventListener('submit', handleUpdatePassword);
+document.getElementById('paymentForm')?.addEventListener('submit', handlePaymentSubmit);
+                pageContent.onclick = (e) => {
+                    const target = e.target.closest('[data-action]');
+                    if (!target) return;
+                    const action = target.dataset.action;
+                    if (action === 'navigate-dashboard') navigateTo('dashboard');
+                    if (action === 'navigate-packages') navigateTo('packages');
+                    if (action === 'select-package') { selectedPackage = packagesData.find(p => p.name === target.dataset.packageName); if (selectedPackage) navigateTo('payment'); }
+                    if (action === 'confirm-order' || action === 'reject-order') { handleUpdateOrderStatus(target.dataset.orderId, action === 'confirm-order' ? 'confirmed' : 'rejected', target); }
+                };
+                navControls.onclick = (e) => { if (e.target.closest('[data-action="navigate-profile"]')) navigateTo('profile'); };
+            }
+            const validatePasswordStrength = () => {
+                const password = document.getElementById('registerPassword').value;
+                const indicators = { length: document.getElementById('length'), lowercase: document.getElementById('lowercase'), uppercase: document.getElementById('uppercase'), number: document.getElementById('number') };
+                const validations = { length: password.length >= 8, lowercase: /[a-z]/.test(password), uppercase: /[A-Z]/.test(password), number: /[0-9]/.test(password) };
+                let allValid = true;
+                for (const key in validations) {
+                    const indicator = indicators[key];
+                    if (validations[key]) { indicator.classList.replace('invalid', 'valid'); } 
+                    else { indicator.classList.replace('valid', 'invalid'); allValid = false; }
+                }
+                document.getElementById('registerButton').disabled = !allValid;
+                return allValid;
+            };
+
+            const toggleAuthForms = (formToShow) => {
+                const showReg = formToShow === 'register';
+                document.getElementById('loginForm').classList.toggle('hidden', showReg);
+                document.getElementById('registerForm').classList.toggle('hidden', !showReg);
+                document.getElementById('authTitle').textContent = showReg ? 'إنشاء حساب جديد' : 'تسجيل الدخول';
+            };
+            const handleLogin = async (e) => { e.preventDefault(); const email = e.target.email.value, password = e.target.password.value; const { error } = await db.auth.signInWithPassword({ email, password }); if (error) showModal('البريد الإلكتروني أو كلمة المرور غير صحيحة.'); };
+            const handleRegister = async (e) => {
+                e.preventDefault();
+                const form = e.target, button = form.registerButton;
+                if (!validatePasswordStrength()) return showModal('كلمة المرور لا تستوفي الشروط.');
+                button.disabled = true; button.textContent = 'جاري التحقق...';
+                const name = form.registerName.value, email = form.registerEmail.value, password = form.registerPassword.value, referredBy = form.referralCodeInput.value.trim() || null;
+                if (!referredBy) {
+                    const { count } = await db.from('users').select('*', { count: 'exact', head: true });
+                    if (count > 0) { showModal('كود الدعوة إجباري.'); button.disabled = false; button.textContent = 'إنشاء حساب'; return; }
+                } else {
+                    const { data: referrer } = await db.from('users').select('id').eq('referral_code', referredBy).single();
+                    if (!referrer) { showModal('كود الدعوة غير صحيح.'); button.disabled = false; button.textContent = 'إنشاء حساب'; return; }
+}
+                const referralCode = name.split(' ')[0].toUpperCase() + Math.floor(1000 + Math.random() * 9000); 
+                const { data, error } = await db.auth.signUp({ email, password, options: { data: { name, referral_code: referralCode, referred_by: referredBy } } }); 
+                if (error) { showModal(error.message); } 
+                else if (data.user?.identities?.length === 0) { showModal('هذا البريد الإلكتروني مسجل بالفعل.'); }
+                else { showModal('تم إنشاء الحساب! يرجى مراجعة بريدك الإلكتروني للتفعيل.'); toggleAuthForms('login'); }
+                button.disabled = false; button.textContent = 'إنشاء حساب';
+            };
+            const handleLogout = async () => { await db.auth.signOut(); currentUser = null; renderPageContent(); };
+            const handlePaymentSubmit = async (e) => {
+                e.preventDefault();
+                const form = e.target, phone = form.paymentPhone.value, file = form.paymentScreenshot.files[0], button = form.submitOrderButton;
+                const { packageName, packagePrice } = form.dataset;
+                if (!file || !phone) return showModal('يرجى ملء جميع الحقول.');
+                button.disabled = true; button.textContent = 'جاري الرفع...';
+                const filePath = ${currentUser.id}/${Date.now()}-${file.name};
+                const { error: uploadError } = await db.storage.from('payment_proofs').upload(filePath, file);
+                if (uploadError) { button.disabled = false; button.textContent = 'تأكيد'; return showModal('خطأ في رفع الصورة: ' + uploadError.message); }
+                const { data: urlData } = db.storage.from('payment_proofs').getPublicUrl(filePath);
+                const { error: insertError } = await db.from('orders').insert({ user_id: currentUser.id, package_name: packageName, amount: packagePrice, payment_phone: phone, screenshot_url: urlData.publicUrl });
+                if (insertError) { button.disabled = false; button.textContent = 'تأكيد'; return showModal('خطأ في تسجيل الطلب: ' + insertError.message); }
+                showModal('تم إرسال طلبك بنجاح!'); navigateTo('dashboard');
+            };
+            const handleUpdateOrderStatus = async (orderId, status, button) => { 
+                button.disabled = true; button.textContent = '...'; 
+                const { error } = await db.from('orders').update({ status }).eq('id', orderId); 
+                if(error) { showModal(خطأ: ${error.message}); button.disabled = false; } 
+                else { showModal(تم تحديث الطلب بنجاح.); navigateTo('admin'); } 
+            };
+            const handleUpdatePassword = async (e) => {
+                e.preventDefault();
+                const newPassword = e.target.newPassword.value, button = e.target.querySelector('button');
+                button.disabled = true; button.textContent = 'جاري التحديث...';
+                const { error } = await db.auth.updateUser({ password: newPassword });
+                if (error) { showModal('حدث خطأ: ' + error.message); } 
+                else { showModal('تم تحديث كلمة المرور بنجاح!'); e.target.reset(); }
+                button.disabled = false; button.textContent = 'تحديث كلمة المرور';
+            };
+            
+            // --- UTILITY FUNCTIONS ---
+            const getReferralNetwork = (referralCode, allUsers) => { let network = []; const directReferrals = allUsers.filter(u => u.referred_by === referralCode); for (const user of directReferrals) { network.push({ ...user, children: getReferralNetwork(user.referral_code, allUsers) }); } return network; };
+            const countReferrals = (network) => { let count = network.length; for (const node of network) { count += countReferrals(node.children); } return count; };
+
+            // --- APP START ---
+            closeModalButton.addEventListener('click', () => modal.classList.add('hidden'));
+logoutButton.addEventListener('click', handleLogout);
+            adminPanelButton.addEventListener('click', () => navigateTo('admin'));
+            db.auth.onAuthStateChange(async (event, session) => {
+                if (session?.user) {
+                    const { data } = await db.from('users').select('*').eq('id', session.user.id).single();
+                    if(data) { currentUser = { ...data, email: session.user.email }; navigateTo(currentPage); } 
+                    else { currentUser = null; renderPageContent(); }
+                } else { currentUser = null; renderPageContent(); }
+            });
+        }
+    </script>
+</body>
+</html>
